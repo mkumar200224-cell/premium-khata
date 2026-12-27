@@ -36,6 +36,7 @@ a{color:var(--main)}[hidden]{display:none!important}
 <label>ইমেইল<input type="email" id="em" required></label>
 <label>পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)<input type="password" id="pw" minlength="6" required></label>
 <div class="row"><button class="go">লগইন</button><button type="button" id="reg">নতুন অ্যাকাউন্ট</button></div>
+<button type="button" id="forgot">পাসওয়ার্ড ভুলে গেছি</button>
 <p id="err" class="m"></p>
 </form>
 <div id="app" hidden>
@@ -44,10 +45,11 @@ a{color:var(--main)}[hidden]{display:none!important}
 <p class="m">সোনালী লাইফ ইন্সুরেন্সের কাস্টমার হিসাব</p>
 <p class="m" id="note">ডাটা লোড হচ্ছে…</p>
 <div class="sum" id="sum"></div>
-<div class="row"><button class="go" id="add" disabled>নতুন কাস্টমার</button><button id="csv">ব্যাকআপ ডাউনলোড</button></div>
+<div class="row"><button class="go" id="add" disabled>নতুন কাস্টমার</button><button id="csv">Excel ফাইল</button><button id="bak">পূর্ণ ব্যাকআপ</button><button id="res">ব্যাকআপ ফেরত আনুন</button><input type="file" id="file" accept=".json,application/json" hidden></div>
 <div id="panel"></div>
 <input id="q" placeholder="নাম, ফোন, পলিসি নম্বর বা ট্যাগ খুঁজুন">
-<div class="row"><select id="f"><option value="">সব কাস্টমার</option><option value="late">তারিখ পার হয়েছে</option><option value="soon">৭ দিনের মধ্যে দিবে</option><option value="ok">পরে দিবে</option></select></div>
+<div class="row"><select id="f"><option value="">সব কাস্টমার</option><option value="month">এই মাসে জমা বাকি</option><option value="late">তারিখ পার হয়েছে</option><option value="soon">৭ দিনের মধ্যে দিবে</option><option value="ok">পরে দিবে</option></select></div>
+<p id="monthsum" hidden></p>
 <div id="list"></div>
 </div>
 </main>
@@ -79,7 +81,8 @@ function editPay(id,i){
   openForm(data[id].name+' এর জমা ঠিক করুন',f=>{
     field(f,'টাকা','amount',p.amount,'number');
     field(f,'তারিখ','date',p.date,'date');
-  },v=>{const c=data[id],pays=[...c.pays];pays[i]={amount:+v.amount,date:v.date};return save(id,{...adjust(c,+v.amount-p.amount),pays})});
+    field(f,'রসিদ নম্বর (ঐচ্ছিক)','receipt',p.receipt,'text',false);
+  },v=>{const c=data[id],pays=[...c.pays];pays[i]={amount:+v.amount,date:v.date,receipt:v.receipt};return save(id,{...adjust(c,+v.amount-p.amount),pays})});
 }
 function fail(){$('#note').textContent='সেভ বা লোড করা যায়নি। ইন্টারনেট দেখে আবার চেষ্টা করুন।'}
 async function save(id,c){
@@ -112,6 +115,9 @@ function edit(id){
     for(const k in MODE){const o=el('option',MODE[k]);o.value=k;s.append(o)}
     s.value=c.mode||1;l.append(s);f.append(l);
     field(f,'পরবর্তী কিস্তির তারিখ','due',c.due||today(),'date');
+    field(f,'জন্মতারিখ (ঐচ্ছিক)','dob',c.dob,'date',false);
+    field(f,'নমিনির নাম (ঐচ্ছিক)','nominee',c.nominee,'text',false);
+    field(f,'ঠিকানা (ঐচ্ছিক)','address',c.address,'text',false);
     field(f,'ট্যাগ (কমা দিয়ে লিখুন, যেমন: ভিআইপি, বাজার এলাকা)','tags',c.tags,'text',false);
   },v=>save(id||'c'+Date.now()+Math.random().toString(36).slice(2,6),
     {...v,premium:+v.premium,sum:+v.sum||0,term:+v.term||0,mode:+v.mode,day:v.due===c.due?c.day:+v.due.slice(8),part:c.part||0,pays:c.pays||[]}));
@@ -121,20 +127,27 @@ function pay(id){
   openForm(c.name+' এর টাকা জমা',f=>{
     field(f,'কত টাকা দিল','amount',c.premium-c.part,'number');
     field(f,'কোন তারিখে দিল','date',today(),'date');
+    field(f,'রসিদ নম্বর (ঐচ্ছিক)','receipt','','text',false);
   },v=>{
     const cur=data[id];let part=cur.part+Number(v.amount),due=cur.due;
     while(part>=cur.premium){part-=cur.premium;due=nextDue(due,cur.mode,cur.day)}
-    return save(id,{...cur,part,due,pays:[...cur.pays,{amount:+v.amount,date:v.date}]});
+    return save(id,{...cur,part,due,pays:[...cur.pays,{amount:+v.amount,date:v.date,receipt:v.receipt}]});
   });
 }
+const monthEnd=()=>{const d=new Date();return iso(new Date(d.getFullYear(),d.getMonth()+1,0))};
+function monthDue(c){const end=monthEnd(),total=c.start&&c.term?c.term*12/c.mode:0;let due=c.due,sum=-c.part,k=0;
+  while(due<=end&&k<1200&&!(total&&instNo(c,due)>total)){sum+=c.premium;due=nextDue(due,c.mode,c.day);k++}
+  return Math.max(sum,0)}
 function draw(){
   const all=Object.entries(data),month=today().slice(0,7);
   let got=0,month_=0,late=0;
   for(const [,c] of all){for(const p of c.pays){got+=p.amount;if(p.date.startsWith(month))month_+=p.amount}if(state(c)==='late')late++}
   $('#sum').replaceChildren(...[['মোট কাস্টমার',all.length.toLocaleString('bn-BD')],['তারিখ পার হয়েছে',late.toLocaleString('bn-BD')+' জন'],['এই মাসে জমা',tk(month_)],['এ পর্যন্ত জমা',tk(got)],['মোট বিমা অঙ্ক',tk(all.reduce((t,[,c])=>t+(c.sum||0),0))]].map(([a,b])=>{const d=el('div',a,'m');d.append(el('b',b));return d}));
   const q=$('#q').value.trim().toLowerCase(),f=$('#f').value;
-  const shown=all.filter(([,c])=>(!f||state(c)===f)&&[c.name,c.phone,c.policy,c.tags].join(' ').toLowerCase().includes(q)).sort((a,b)=>a[1].due.localeCompare(b[1].due));
+  const shown=all.filter(([,c])=>(!f||(f==='month'?monthDue(c)>0:state(c)===f))&&[c.name,c.phone,c.policy,c.tags,c.nominee,c.address].join(' ').toLowerCase().includes(q)).sort((a,b)=>a[1].due.localeCompare(b[1].due));
   const open=new Set([...document.querySelectorAll('details[open]')].map(d=>d.dataset.id));
+  $('#monthsum').hidden=f!=='month';
+  $('#monthsum').textContent='এই মাসের শেষ পর্যন্ত মোট বাকি: '+tk(shown.reduce((t,[,c])=>t+monthDue(c),0));
   $('#list').replaceChildren(...shown.map(([id,c])=>{
     const a=el('article',null,state(c)),n=days(c.due);
     a.append(el('b',c.name));
@@ -151,9 +164,20 @@ function draw(){
     a.append(el('p',`দিবে: ${dt(c.due)} (${n<0?(-n).toLocaleString('bn-BD')+' দিন পার':n?n.toLocaleString('bn-BD')+' দিন বাকি':'আজ'})`,'st'));
     if(c.part)a.append(el('p','এই কিস্তিতে আংশিক জমা '+tk(c.part)+', বাকি '+tk(c.premium-c.part),'m'));
     for(const t of String(c.tags||'').split(',').map(x=>x.trim()).filter(Boolean))a.append(el('span',t,'tag'));
+    for(const [k,v] of [['জন্মতারিখ',c.dob&&dt(c.dob)],['নমিনি',c.nominee],['ঠিকানা',c.address]])if(v)a.append(el('p',k+': '+v,'m'));
+    const ended=c.start&&c.term&&instNo(c,c.due)>c.term*12/c.mode;
+    if(c.phone&&!ended){
+      const msg=`প্রিয় ${c.name}, আপনার সোনালী লাইফ বীমা${c.policy?' (পলিসি '+c.policy+')':''} এর কিস্তি ${tk(c.premium-c.part)} জমা দেওয়ার তারিখ ${n<0?'ছিল ':''}${dt(c.due)}। অনুগ্রহ করে ${n<0?'দ্রুত':'সময়মতো'} জমা দিন। ধন্যবাদ।`;
+      let ph=c.phone.replace(/[০-৯]/g,x=>'০১২৩৪৫৬৭৮৯'.indexOf(x)).replace(/\D/g,'');
+      const sms=el('a','SMS পাঠান'),wa=el('a','WhatsApp পাঠান');
+      sms.href='sms:'+ph+'?body='+encodeURIComponent(msg);
+      if(ph.length===11&&ph[0]==='0')ph='88'+ph;
+      wa.href='https://wa.me/'+ph+'?text='+encodeURIComponent(msg);wa.target='_blank';wa.rel='noopener';
+      const links=el('div',null,'row');links.append(sms,wa);a.append(links);
+    }
     const d=el('details');d.dataset.id=id;d.open=open.has(id);
     d.append(el('summary','জমার ইতিহাস, মোট '+tk(c.pays.reduce((s,p)=>s+p.amount,0))));
-    c.pays.forEach((p,i)=>{const line=el('p',dt(p.date)+': '+tk(p.amount)+' ');const e=el('button','ঠিক করুন'),x=el('button','বাদ দিন');
+    c.pays.forEach((p,i)=>{const line=el('p',dt(p.date)+': '+tk(p.amount)+(p.receipt?' (রসিদ '+p.receipt+')':'')+' ');const e=el('button','ঠিক করুন'),x=el('button','বাদ দিন');
       e.onclick=()=>editPay(id,i);
       x.onclick=()=>{if(!x.dataset.sure){x.dataset.sure=1;x.textContent='নিশ্চিত?';return}
         const cur=data[id];save(id,{...adjust(cur,-p.amount),pays:cur.pays.filter((_,j)=>j!==i)})};
@@ -171,9 +195,29 @@ $('#q').oninput=$('#f').onchange=draw;
 $('#add').onclick=()=>edit();
 $('#csv').onclick=async()=>{
   const cell=v=>{v=String(v??'');if(/^[=+\-@]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"'};
-  const rows=[['নাম','ফোন','পলিসি','প্রিমিয়াম','ধরন','পরবর্তী তারিখ','ট্যাগ','বিমা অঙ্ক','খোলার তারিখ','মেয়াদ (বছর)','জমার তারিখ','জমার টাকা']];
-  for(const c of Object.values(data))for(const p of (c.pays.length?c.pays:[{}]))rows.push([c.name,c.phone,c.policy,c.premium,MODE[c.mode],c.due,c.tags,c.sum,c.start,c.term,p.date,p.amount]);
+  const rows=[['নাম','ফোন','পলিসি','প্রিমিয়াম','ধরন','পরবর্তী তারিখ','ট্যাগ','বিমা অঙ্ক','খোলার তারিখ','মেয়াদ (বছর)','জন্মতারিখ','নমিনি','ঠিকানা','জমার তারিখ','জমার টাকা','রসিদ নম্বর']];
+  for(const c of Object.values(data))for(const p of (c.pays.length?c.pays:[{}]))rows.push([c.name,c.phone,c.policy,c.premium,MODE[c.mode],c.due,c.tags,c.sum,c.start,c.term,c.dob,c.nominee,c.address,p.date,p.amount,p.receipt]);
   const l=el('a');l.href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(cell).join(',')).join('\n')],{type:'text/csv'}));l.download='premium-khata.csv';l.click();
+};
+function download(name,text,type){const l=el('a');l.href=URL.createObjectURL(new Blob([text],{type}));l.download=name;l.click()}
+$('#bak').onclick=()=>download('premium-khata-'+today()+'.json',JSON.stringify(data),'application/json');
+$('#res').onclick=()=>$('#file').click();
+const isDate=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x);
+const valid=c=>c&&typeof c.name==='string'&&c.premium>0&&MODE[c.mode]&&isDate(c.due)&&c.part>=0&&Array.isArray(c.pays)&&c.pays.every(p=>p&&p.amount>0&&isDate(p.date));
+$('#file').onchange=async e=>{
+  const file=e.target.files[0];e.target.value='';
+  if(!file)return;
+  let list;
+  try{list=Object.entries(JSON.parse(await file.text()));if(!list.length||!list.every(([,c])=>valid(c)))throw 0}
+  catch(x){$('#note').textContent='এই ফাইলটি সঠিক ব্যাকআপ নয়।';return}
+  openForm(num(list.length)+' জন কাস্টমার ফেরত আনবেন?',f=>f.append(el('p','একই কাস্টমার থাকলে ব্যাকআপের তথ্য দিয়ে বদলে যাবে।','m')),async()=>{
+    for(const [id,c] of list)if(!await save(id,c))return false;
+    return true;
+  });
+};
+$('#forgot').onclick=()=>{
+  if(!$('#em').value.trim()||!$('#em').checkValidity()){$('#err').textContent='আগে উপরে আপনার ইমেইল লিখুন।';return}
+  auth.sendPasswordResetEmail($('#em').value.trim()).then(()=>$('#err').textContent='অ্যাকাউন্ট থাকলে ইমেইলে লিংক যাবে। Spam ফোল্ডারও দেখুন।').catch(e=>$('#err').textContent='হয়নি: '+e.code);
 };
 firebase.initializeApp({
   apiKey:"AIzaSyA5gGSV64Dbu_8F6omET_QGrYsjJfi9Wcg",
