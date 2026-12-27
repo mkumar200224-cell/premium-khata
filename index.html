@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>প্রিমিয়াম খাতা</title>
+<meta name="claude:search" content="বাংলায় বীমা প্রিমিয়াম খাতা। কাস্টমার যোগ, ট্যাগ, জমা ও পরবর্তী কিস্তির তারিখ রাখা যায়। Insurance premium tracker and customer ledger in Bengali.">
+<link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef3f0;--card:#fff;--ink:#10261f;--mute:#566b63;--line:#c9d7d0;--main:#0b5d46;--on:#fff;--red:#b3261e;--amber:#8a5a00;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0d1613;--card:#15221d;--ink:#e6f0eb;--mute:#9db2a9;--line:#2c3f37;--main:#5fc7a4;--on:#06231a;--red:#ff9a90;--amber:#f0bd5a;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0d1613;--card:#15221d;--ink:#e6f0eb;--mute:#9db2a9;--line:#2c3f37;--main:#5fc7a4;--on:#06231a;--red:#ff9a90;--amber:#f0bd5a;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Hind Siliguri",sans-serif}
+main{max-width:640px;margin:auto;padding:16px}
+h1{margin:0;font-size:1.6rem;color:var(--main)}
+p{margin:4px 0}.m{color:var(--mute);font-size:.9rem}
+.sum{display:grid;grid-template-columns:1fr 1fr;margin:14px 0;border-block:3px double var(--main)}
+.sum div{padding:8px 4px}.sum b{display:block;font-size:1.3rem}
+input,select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:8px 10px;min-width:0}
+input,select{width:100%}
+button{cursor:pointer}.go{background:var(--main);color:var(--on);border-color:var(--main);font-weight:700}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+article,form{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;margin:10px 0}
+article{border-left:5px solid var(--main)}article.late{border-left-color:var(--red)}article.soon{border-left-color:var(--amber)}
+.late .st{color:var(--red)}.soon .st{color:var(--amber)}
+.tag{display:inline-block;border:1px solid var(--line);border-radius:20px;padding:0 10px;margin-right:4px;font-size:.85rem}
+label{display:block;margin:8px 0;font-size:.9rem}
+a{color:var(--main)}[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<form id="login" hidden>
+<b>প্রিমিয়াম খাতায় লগইন</b>
+<label>ইমেইল<input type="email" id="em" required></label>
+<label>পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)<input type="password" id="pw" minlength="6" required></label>
+<div class="row"><button class="go">লগইন</button><button type="button" id="reg">নতুন অ্যাকাউন্ট</button></div>
+<p id="err" class="m"></p>
+</form>
+<div id="app" hidden>
+<button id="out">লগআউট</button>
+<h1>প্রিমিয়াম খাতা</h1>
+<p class="m">সোনালী লাইফ ইন্সুরেন্সের কাস্টমার হিসাব</p>
+<p class="m" id="note">ডাটা লোড হচ্ছে…</p>
+<div class="sum" id="sum"></div>
+<div class="row"><button class="go" id="add" disabled>নতুন কাস্টমার</button><button id="csv">ব্যাকআপ ডাউনলোড</button></div>
+<div id="panel"></div>
+<input id="q" placeholder="নাম, ফোন, পলিসি নম্বর বা ট্যাগ খুঁজুন">
+<div class="row"><select id="f"><option value="">সব কাস্টমার</option><option value="late">তারিখ পার হয়েছে</option><option value="soon">৭ দিনের মধ্যে দিবে</option><option value="ok">পরে দিবে</option></select></div>
+<div id="list"></div>
+</div>
+</main>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+const $=s=>document.querySelector(s);
+const el=(t,text,cls)=>{const e=document.createElement(t);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e};
+const tk=n=>'৳'+Number(n||0).toLocaleString('bn-BD');
+const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const today=()=>iso(new Date());
+const dt=s=>new Date(s+'T00:00').toLocaleDateString('bn-BD',{day:'numeric',month:'long',year:'numeric'});
+const days=s=>Math.round((new Date(s+'T00:00')-new Date(today()+'T00:00'))/864e5);
+const state=c=>days(c.due)<0?'late':days(c.due)<=7?'soon':'ok';
+const MODE={1:'মাসিক',3:'ত্রৈমাসিক',6:'ষাণ্মাসিক',12:'বার্ষিক'};
+let data={},col=null;
+
+function nextDue(s,m,day){const [y,mo]=s.split('-').map(Number);const last=new Date(y,mo+m,0).getDate();return iso(new Date(y,mo-1+m,Math.min(day,last)))}
+const num=n=>n.toLocaleString('bn-BD');
+function instNo(c,date){const [y,m]=c.start.split('-').map(Number),[y2,m2]=date.split('-').map(Number);return Math.round(((y2-y)*12+m2-m)/c.mode)+1}
+function running(c){const t=today();let n=instNo(c,t);if(nextDue(c.start,(n-1)*c.mode,+c.start.slice(8))>t)n--;return n}
+function adjust(c,delta){let part=c.part+delta,due=c.due;
+  while(part>=c.premium){part-=c.premium;due=nextDue(due,c.mode,c.day)}
+  while(part<0){part+=c.premium;due=nextDue(due,-c.mode,c.day)}
+  return {...c,part,due}}
+function editPay(id,i){
+  const p=data[id].pays[i];
+  openForm(data[id].name+' এর জমা ঠিক করুন',f=>{
+    field(f,'টাকা','amount',p.amount,'number');
+    field(f,'তারিখ','date',p.date,'date');
+  },v=>{const c=data[id],pays=[...c.pays];pays[i]={amount:+v.amount,date:v.date};return save(id,{...adjust(c,+v.amount-p.amount),pays})});
+}
+function fail(){$('#note').textContent='সেভ বা লোড করা যায়নি। ইন্টারনেট দেখে আবার চেষ্টা করুন।'}
+async function save(id,c){
+  try{const r=col.doc(id);c?await r.set(c):await r.delete();return true}
+  catch(e){fail();return false}
+}
+function field(form,label,name,value,type='text',req=true){
+  const l=el('label',label),i=el('input');i.name=name;i.type=type;i.value=value??'';i.required=req;
+  if(type==='number'){i.min=1;i.step='any'}
+  l.append(i);form.append(l);return i;
+}
+function openForm(title,build,done){
+  const f=el('form');f.append(el('b',title));build(f);
+  const r=el('div',null,'row'),ok=el('button','সেভ করুন','go'),no=el('button','বাতিল');no.type='button';
+  no.onclick=()=>f.remove();r.append(ok,no);f.append(r);
+  f.onsubmit=async e=>{e.preventDefault();ok.disabled=true;if(await done(Object.fromEntries(new FormData(f))))f.remove();else ok.disabled=false};
+  $('#panel').replaceChildren(f);f.scrollIntoView();
+}
+function edit(id){
+  const c=data[id]||{};
+  openForm(id?'তথ্য বদলান':'নতুন কাস্টমার',f=>{
+    field(f,'কাস্টমারের নাম','name',c.name);
+    field(f,'মোবাইল নম্বর','phone',c.phone,'tel',false);
+    field(f,'পলিসি নম্বর','policy',c.policy,'text',false);
+    field(f,'পলিসি খোলার তারিখ','start',c.start,'date',!id);
+    const t=field(f,'কত বছরের জন্য (মেয়াদ)','term',c.term,'number',!id);t.step=1;
+    field(f,'বিমা অঙ্ক / Sum Assured (টাকা)','sum',c.sum,'number',!id);
+    field(f,'প্রতি কিস্তির প্রিমিয়াম (টাকা)','premium',c.premium,'number');
+    const l=el('label','কিস্তির ধরন'),s=el('select');s.name='mode';
+    for(const k in MODE){const o=el('option',MODE[k]);o.value=k;s.append(o)}
+    s.value=c.mode||1;l.append(s);f.append(l);
+    field(f,'পরবর্তী কিস্তির তারিখ','due',c.due||today(),'date');
+    field(f,'ট্যাগ (কমা দিয়ে লিখুন, যেমন: ভিআইপি, বাজার এলাকা)','tags',c.tags,'text',false);
+  },v=>save(id||'c'+Date.now()+Math.random().toString(36).slice(2,6),
+    {...v,premium:+v.premium,sum:+v.sum||0,term:+v.term||0,mode:+v.mode,day:v.due===c.due?c.day:+v.due.slice(8),part:c.part||0,pays:c.pays||[]}));
+}
+function pay(id){
+  const c=data[id];
+  openForm(c.name+' এর টাকা জমা',f=>{
+    field(f,'কত টাকা দিল','amount',c.premium-c.part,'number');
+    field(f,'কোন তারিখে দিল','date',today(),'date');
+  },v=>{
+    const cur=data[id];let part=cur.part+Number(v.amount),due=cur.due;
+    while(part>=cur.premium){part-=cur.premium;due=nextDue(due,cur.mode,cur.day)}
+    return save(id,{...cur,part,due,pays:[...cur.pays,{amount:+v.amount,date:v.date}]});
+  });
+}
+function draw(){
+  const all=Object.entries(data),month=today().slice(0,7);
+  let got=0,month_=0,late=0;
+  for(const [,c] of all){for(const p of c.pays){got+=p.amount;if(p.date.startsWith(month))month_+=p.amount}if(state(c)==='late')late++}
+  $('#sum').replaceChildren(...[['মোট কাস্টমার',all.length.toLocaleString('bn-BD')],['তারিখ পার হয়েছে',late.toLocaleString('bn-BD')+' জন'],['এই মাসে জমা',tk(month_)],['এ পর্যন্ত জমা',tk(got)],['মোট বিমা অঙ্ক',tk(all.reduce((t,[,c])=>t+(c.sum||0),0))]].map(([a,b])=>{const d=el('div',a,'m');d.append(el('b',b));return d}));
+  const q=$('#q').value.trim().toLowerCase(),f=$('#f').value;
+  const shown=all.filter(([,c])=>(!f||state(c)===f)&&[c.name,c.phone,c.policy,c.tags].join(' ').toLowerCase().includes(q)).sort((a,b)=>a[1].due.localeCompare(b[1].due));
+  const open=new Set([...document.querySelectorAll('details[open]')].map(d=>d.dataset.id));
+  $('#list').replaceChildren(...shown.map(([id,c])=>{
+    const a=el('article',null,state(c)),n=days(c.due);
+    a.append(el('b',c.name));
+    a.append(el('p',[c.policy&&'পলিসি '+c.policy,MODE[c.mode]+' '+tk(c.premium)].filter(Boolean).join(', '),'m'));
+    if(c.start)a.append(el('p','খুলেছেন: '+dt(c.start),'m'));
+    if(c.term)a.append(el('p','মেয়াদ: '+c.term.toLocaleString('bn-BD')+' বছর'+(c.start?', শেষ হবে '+dt(nextDue(c.start,c.term*12,+c.start.slice(8))):''),'m'));
+    if(c.sum)a.append(el('p','বিমা অঙ্ক: '+tk(c.sum)));
+    if(c.start){
+      const total=c.term?c.term*12/c.mode:0,next=instNo(c,c.due),now=total?Math.min(running(c),total):running(c);
+      if(total&&next>total)a.append(el('p','মেয়াদের সব কিস্তি জমা হয়েছে','m'));
+      else a.append(el('p','পরবর্তী জমা: '+num(next)+' নম্বর কিস্তি'+(total?' (মোট '+num(total)+')':'')+(now>next?', সময় অনুযায়ী এখন চলছে '+num(now)+' নম্বর':'')));
+    }
+    if(c.phone){const l=el('a',c.phone);l.href='tel:'+c.phone.replace(/[^\d+]/g,'');a.append(l)}
+    a.append(el('p',`দিবে: ${dt(c.due)} (${n<0?(-n).toLocaleString('bn-BD')+' দিন পার':n?n.toLocaleString('bn-BD')+' দিন বাকি':'আজ'})`,'st'));
+    if(c.part)a.append(el('p','এই কিস্তিতে আংশিক জমা '+tk(c.part)+', বাকি '+tk(c.premium-c.part),'m'));
+    for(const t of String(c.tags||'').split(',').map(x=>x.trim()).filter(Boolean))a.append(el('span',t,'tag'));
+    const d=el('details');d.dataset.id=id;d.open=open.has(id);
+    d.append(el('summary','জমার ইতিহাস, মোট '+tk(c.pays.reduce((s,p)=>s+p.amount,0))));
+    c.pays.forEach((p,i)=>{const line=el('p',dt(p.date)+': '+tk(p.amount)+' ');const e=el('button','ঠিক করুন'),x=el('button','বাদ দিন');
+      e.onclick=()=>editPay(id,i);
+      x.onclick=()=>{if(!x.dataset.sure){x.dataset.sure=1;x.textContent='নিশ্চিত?';return}
+        const cur=data[id];save(id,{...adjust(cur,-p.amount),pays:cur.pays.filter((_,j)=>j!==i)})};
+      line.append(e,' ',x);d.append(line)});
+    a.append(d);
+    const r=el('div',null,'row'),b1=el('button','টাকা জমা','go'),b2=el('button','বদলান'),b3=el('button','মুছুন');
+    b1.onclick=()=>pay(id);b2.onclick=()=>edit(id);
+    b3.onclick=()=>{if(b3.dataset.sure)save(id,null);else{b3.dataset.sure=1;b3.textContent='নিশ্চিত? আবার চাপুন'}};
+    r.append(b1,b2,b3);a.append(r);return a;
+  }));
+  if(!shown.length)$('#list').append(el('p',all.length?'এই খোঁজে কেউ নেই।':'এখনো কোনো কাস্টমার নেই। “নতুন কাস্টমার” চেপে শুরু করুন।','m'));
+}
+function ready(msg){$('#note').textContent=msg;$('#add').disabled=false;draw()}
+$('#q').oninput=$('#f').onchange=draw;
+$('#add').onclick=()=>edit();
+$('#csv').onclick=async()=>{
+  const cell=v=>{v=String(v??'');if(/^[=+\-@]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"'};
+  const rows=[['নাম','ফোন','পলিসি','প্রিমিয়াম','ধরন','পরবর্তী তারিখ','ট্যাগ','বিমা অঙ্ক','খোলার তারিখ','মেয়াদ (বছর)','জমার তারিখ','জমার টাকা']];
+  for(const c of Object.values(data))for(const p of (c.pays.length?c.pays:[{}]))rows.push([c.name,c.phone,c.policy,c.premium,MODE[c.mode],c.due,c.tags,c.sum,c.start,c.term,p.date,p.amount]);
+  const l=el('a');l.href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(cell).join(',')).join('\n')],{type:'text/csv'}));l.download='premium-khata.csv';l.click();
+};
+firebase.initializeApp({
+  apiKey:"AIzaSyA5gGSV64Dbu_8F6omET_QGrYsjJfi9Wcg",
+  authDomain:"premium-khata.firebaseapp.com",
+  projectId:"premium-khata",
+  storageBucket:"premium-khata.firebasestorage.app",
+  messagingSenderId:"657072726159",
+  appId:"1:657072726159:web:704f0771dbd082009a10fa"
+});
+const auth=firebase.auth(),fs=firebase.firestore();
+let stop=null;
+auth.onAuthStateChanged(u=>{
+  if(stop)stop();stop=null;data={};col=null;
+  $('#panel').replaceChildren();$('#list').replaceChildren();$('#add').disabled=true;$('#note').textContent='ডাটা লোড হচ্ছে…';
+  $('#login').hidden=!!u;$('#app').hidden=!u;
+  if(!u)return;
+  col=fs.collection('users').doc(u.uid).collection('customers');
+  stop=col.onSnapshot(s=>{data={};s.docs.forEach(d=>data[d.id]=d.data());ready(u.email)},fail);
+});
+function sign(method){
+  if(!$('#login').reportValidity())return;
+  $('#err').textContent='অপেক্ষা করুন…';
+  auth[method]($('#em').value.trim(),$('#pw').value).then(()=>{$('#err').textContent='';$('#pw').value=''}).catch(e=>$('#err').textContent='হয়নি: '+e.code);
+}
+$('#login').onsubmit=e=>{e.preventDefault();sign('signInWithEmailAndPassword')};
+$('#reg').onclick=()=>sign('createUserWithEmailAndPassword');
+$('#out').onclick=()=>auth.signOut();
+</script>
+</body>
+</html>
